@@ -1149,6 +1149,79 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     }
   }
 
+  // Lifetime YouTube Analytics for one video (the channel token already has
+  // yt-analytics.readonly). Optional extras: if the Analytics API refuses or
+  // has no rows yet (it lags about two days), the public counters still return.
+  private async videoAnalytics(
+    analyticsClient: ReturnType<typeof google.youtubeAnalytics>,
+    videoId: string,
+    publishedAt: string | null | undefined,
+    today: string
+  ): Promise<AnalyticsData[]> {
+    const startDate = dayjs(publishedAt || undefined).format('YYYY-MM-DD');
+    const point = (label: string, total: number) => ({
+      label,
+      percentageChange: 0,
+      data: [{ total: String(Math.round(total)), date: today }],
+    });
+    const result: AnalyticsData[] = [];
+
+    try {
+      const { data } = await analyticsClient.reports.query({
+        ids: 'channel==MINE',
+        startDate,
+        endDate: today,
+        metrics:
+          'subscribersGained,subscribersLost,shares,averageViewPercentage,averageViewDuration',
+        filters: `video==${videoId}`,
+      });
+      const row = data?.rows?.[0];
+      if (row) {
+        const value = (name: string) =>
+          Number(
+            row[data.columnHeaders!.findIndex((p) => p.name === name)] || 0
+          );
+        result.push(
+          point('Subscribers Gained', value('subscribersGained')),
+          point('Subscribers Lost', value('subscribersLost')),
+          point('Shares', value('shares')),
+          point('Average View Percentage', value('averageViewPercentage')),
+          point('Average View Duration', value('averageViewDuration'))
+        );
+      }
+    } catch (err: any) {
+      console.error(
+        'Error fetching YouTube video analytics:',
+        err?.message || err
+      );
+    }
+
+    try {
+      // Audience retention: share of viewers still watching at the last
+      // retention point, as a percent (Shorts loops can push it past 100).
+      const { data } = await analyticsClient.reports.query({
+        ids: 'channel==MINE',
+        startDate,
+        endDate: today,
+        metrics: 'audienceWatchRatio',
+        dimensions: 'elapsedVideoTimeRatio',
+        filters: `video==${videoId}`,
+      });
+      const rows = data?.rows || [];
+      const last = rows.reduce(
+        (max, row) => (Number(row[0]) > Number(max[0]) ? row : max),
+        rows[0]
+      );
+      if (last) {
+        result.push(point('Retention At End', Number(last[1]) * 100));
+      }
+    } catch (err: any) {
+      console.error('Error fetching YouTube retention:', err?.message || err);
+    }
+
+    return result;
+  }
+
   async postAnalytics(
     integrationId: string,
     accessToken: string,
@@ -1158,7 +1231,7 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     const today = dayjs().format('YYYY-MM-DD');
 
     try {
-      const { client, youtube } = clientAndYoutube();
+      const { client, youtube, youtubeAnalytics } = clientAndYoutube();
       client.setCredentials({ access_token: accessToken });
       const youtubeClient = youtube(client);
 
@@ -1208,6 +1281,15 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
           data: [{ total: String(stats.favoriteCount), date: today }],
         });
       }
+
+      result.push(
+        ...(await this.videoAnalytics(
+          youtubeAnalytics(client),
+          postId,
+          video.snippet?.publishedAt,
+          today
+        ))
+      );
 
       return result;
     } catch (err: any) {

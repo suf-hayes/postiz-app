@@ -60,7 +60,7 @@ const clientAndYoutube = () => {
 @Rules(
   [
     'YouTube must have on video attachment, it cannot be empty.',
-    'If the video was made or altered with AI, ask the user if they want to mark it as AI, and set made_with_ai to true only when they say yes. YouTube asks for it only when the content looks realistic, not for animation or clearly unrealistic content.',
+    'made_with_ai discloses realistic altered or synthetic content and is on unless set to false: set it to false only when the user says the video was not made or altered with AI. YouTube asks for it only when the content looks realistic, not for animation or clearly unrealistic content.',
   ].join(' ')
 )
 export class YoutubeProvider extends SocialAbstract implements SocialProvider {
@@ -755,7 +755,7 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     },
     integration: Integration
   ): Promise<PendingCheckResponse> {
-    // the upload is done, only the thumbnail is waiting for processing
+    // the upload is done, only the thumbnail (and maybe the playlist) is left
     if (pendingData.videoId) {
       return this.youtubeProcessingStatus(accessToken, pendingData);
     }
@@ -943,6 +943,12 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
 
     const releaseURL = `https://www.youtube.com/watch?v=${videoId}`;
 
+    // before the thumbnail: a rejected thumbnail ends the post with an error
+    // and must not leave the video out of its playlist
+    if (pendingData.playlistId) {
+      await this.addToPlaylist(accessToken, pendingData.playlistId, videoId!);
+    }
+
     if (pendingData.thumbnail) {
       const { client, youtube } = clientAndYoutube();
       client.setCredentials({ access_token: accessToken });
@@ -978,10 +984,6 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
         }
         throw err;
       }
-    }
-
-    if (pendingData.playlistId) {
-      await this.addToPlaylist(accessToken, pendingData.playlistId, videoId!);
     }
 
     return {

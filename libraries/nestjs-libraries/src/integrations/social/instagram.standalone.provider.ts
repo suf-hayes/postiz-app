@@ -28,7 +28,7 @@ const instagramProvider = new InstagramProvider();
 @Rules(
   [
     "Instagram should have at least one attachment, if it's a story, it can have only one picture.",
-    'If the content of the post (text, pictures or video) was made with AI, ask the user if they want to mark it as AI, and set made_with_ai to true only when they say yes.',
+    'made_with_ai labels the post as AI generated and is on unless set to false: set it to false only when the user says the content was not made with AI.',
   ].join(' ')
 )
 export class InstagramStandaloneProvider

@@ -87,9 +87,12 @@ export class YoutubeSettingsDto {
   @Type(() => MediaDto)
   thumbnail?: MediaDto;
 
-  // Playlist the video is added to once it is uploaded.
   @IsOptional()
   @IsString()
+  @JSONSchema({
+    description:
+      'ID of a playlist on the channel that the video is added to once it is uploaded. A playlist that is missing or full is skipped, the video still publishes.',
+  })
   playlistId?: string;
 
   @IsArray()

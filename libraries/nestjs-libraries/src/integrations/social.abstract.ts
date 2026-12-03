@@ -1,9 +1,11 @@
 import { timer } from '@gitroom/helpers/utils/timer';
 import { Integration } from '@prisma/client';
 import {
+  AnalyticsBreakdown,
   AuthTokenDetails,
   PendingCheckResponse,
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
+import { lowerCase, upperFirst } from 'lodash';
 import { ApplicationFailure } from '@temporalio/activity';
 import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
 import {
@@ -39,6 +41,7 @@ export const stripQuery = (url: string) => {
 export type ValidityMedia = {
   path: string;
   thumbnail?: string;
+  alt?: string;
 };
 
 // Temporal serializes the whole ApplicationFailure (message + details) into the
@@ -122,6 +125,18 @@ export class PublishedWithError extends ApplicationFailure {
   }
 }
 
+export function rangeReadFailure(response: {
+  status: number;
+  statusText: string;
+  ok: boolean;
+}) {
+  return JSON.stringify({
+    status: response.status,
+    statusText: response.statusText,
+    ok: response.ok,
+  });
+}
+
 export class BadBody extends ApplicationFailure {
   constructor(identifier: string, json: string, body: BodyInit, message = '') {
     super(truncateForTemporal(message, MAX_FAILURE_MESSAGE), 'bad_body', true, [
@@ -178,7 +193,7 @@ export abstract class SocialAbstract {
    */
   public migrationMatch(
     auth: Pick<AuthTokenDetails, 'id' | 'username'>,
-    integration: Integration
+    integration: Omit<Integration, 'token' | 'refreshToken'>
   ): boolean {
     return !!auth.username && auth.username === integration.profile;
   }
@@ -248,6 +263,58 @@ export abstract class SocialAbstract {
     return getSsrfSafeAxios();
   }
 
+  // A platform's { key: count } split of a metric as a breakdown group, for
+  // AnalyticsData.breakdowns. Keys are renamed with `names` (keyed in
+  // lowercase) or sentence cased. The parts keep a fixed order, so each keeps
+  // its chart color on every card: the named ones first, in `names` order
+  // and 0 when missing, then the rest in the platform's order. Past 6 parts
+  // the smallest fold into "Other" (the chart has 6 colors). Nothing above 0
+  // gives no group.
+  protected toBreakdown(
+    label: string,
+    values: Record<string, number | string> | undefined,
+    names: Record<string, string> = {}
+  ): AnalyticsBreakdown[] {
+    const totals = new Map<string, number>();
+    for (const name of Object.values(names)) {
+      totals.set(name, 0);
+    }
+    for (const [key, total] of Object.entries(values || {})) {
+      const name = names[key.toLowerCase()] || upperFirst(lowerCase(key));
+      totals.set(name, (totals.get(name) || 0) + (Number(total) || 0));
+    }
+
+    let parts = [...totals].map(([name, total]) => ({ label: name, total }));
+    if (!parts.some((p) => p.total > 0)) {
+      return [];
+    }
+
+    if (parts.length > 6) {
+      // a part already named "Other" joins the folded one
+      const keep = parts
+        .filter((p) => p.label !== 'Other')
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 5)
+        .map((p) => p.label);
+      parts = [
+        ...parts.filter((p) => keep.includes(p.label)),
+        {
+          label: 'Other',
+          total: parts
+            .filter((p) => !keep.includes(p.label))
+            .reduce((all, p) => all + p.total, 0),
+        },
+      ];
+    }
+
+    return [
+      {
+        label,
+        values: parts.map((p) => ({ label: p.label, total: String(p.total) })),
+      },
+    ];
+  }
+
   protected assetBoolean(value: boolean | string) {
     if (typeof value === 'string') {
       return value.toLowerCase() === 'true';
@@ -255,9 +322,15 @@ export abstract class SocialAbstract {
     return value || false;
   }
 
-  // Nullspool fork: everything this instance posts is AI-made, so the
-  // platform AI label is on unless a post explicitly turns it off.
-  protected aiLabel(value?: boolean | string | null) {
+  // Nullspool fork: everything this instance posts is AI-made, so upstream's
+  // made_with_ai label is on unless a post explicitly turns it off.
+  // is_ai_generated and containsSyntheticMedia are the fork's keys from before
+  // upstream had made_with_ai; posts queued with them still carry them.
+  protected madeWithAi(settings?: Record<string, any> | null) {
+    const value =
+      settings?.made_with_ai ??
+      settings?.is_ai_generated ??
+      settings?.containsSyntheticMedia;
     if (value === undefined || value === null || value === '') {
       return true;
     }
@@ -477,9 +550,10 @@ export abstract class SocialAbstract {
         // response.body here would silently load the whole file into memory and
         // upload corrupted chunks.
         if (response.status !== 206) {
+          await response.body?.cancel().catch(() => {});
           throw new BadBody(
             identifier,
-            '{}',
+            rangeReadFailure(response),
             Buffer.from('{}'),
             `Media server did not honor the range request (status ${response.status})`
           );
@@ -631,6 +705,15 @@ export abstract class SocialAbstract {
     try {
       value = await func();
     } catch (err) {
+      // Already classified by the provider (e.g. mediaSize/mediaChunk): keep
+      // its message instead of re-wrapping it as 'Unknown Error'.
+      if (
+        err instanceof BadBody ||
+        err instanceof RefreshToken ||
+        err instanceof Disconnect
+      ) {
+        throw err;
+      }
       const handle = this.handleErrors(safeStringify(err), 200);
       value = { err: true, value: 'Unknown Error', ...(handle || {}) };
       globalErr = err;

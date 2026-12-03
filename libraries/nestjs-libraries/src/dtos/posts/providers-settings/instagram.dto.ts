@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsDefined,
   IsIn,
   IsNumber,
@@ -10,6 +11,7 @@ import {
   ValidateNested,
   IsOptional,
 } from 'class-validator';
+import { JSONSchema } from 'class-validator-jsonschema';
 
 export class Collaborators {
   @IsDefined()
@@ -56,10 +58,6 @@ export class InstagramDto {
   @IsOptional()
   is_trial_reel?: boolean;
 
-  // Sent as is_ai_generated on feed posts and Reels; on unless set to false.
-  @IsOptional()
-  is_ai_generated?: boolean;
-
   @IsIn(['MANUAL', 'SS_PERFORMANCE'])
   @IsOptional()
   graduation_strategy?: 'MANUAL' | 'SS_PERFORMANCE';
@@ -74,4 +72,12 @@ export class InstagramDto {
   @ValidateNested()
   @IsOptional()
   audio?: InstagramAudio;
+
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
+      'Labels the post as AI generated (Instagram shows the "AI info" label). Works for posts, reels, carousels and stories. On unless set to false.',
+  })
+  made_with_ai?: boolean;
 }

@@ -11,6 +11,7 @@ import {
 import { getPresetBackground } from '@gitroom/frontend/components/new-launch/providers/facebook/facebook.background';
 import { Input } from '@gitroom/react/form/input';
 import { Select } from '@gitroom/react/form/select';
+import { Checkbox } from '@gitroom/react/form/checkbox';
 import { useSettings } from '@gitroom/frontend/components/launches/helpers/use.values';
 import { useIntegration } from '@gitroom/frontend/components/launches/helpers/use.integration';
 import { FacebookPreview } from '@gitroom/frontend/components/new-launch/providers/facebook/facebook.preview';
@@ -106,6 +107,17 @@ export const FacebookSettings = () => {
               </option>
             ))}
           </Select>
+          <div className="mb-[18px]">
+            <Checkbox
+              label={t(
+                'facebook_made_with_ai_reels',
+                'Made with AI (text, photo and Reel posts)'
+              )}
+              {...register('made_with_ai', {
+                value: true,
+              })}
+            />
+          </div>
         </>
       )}
 

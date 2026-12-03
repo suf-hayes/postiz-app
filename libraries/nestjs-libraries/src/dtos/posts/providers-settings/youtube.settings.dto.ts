@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsDefined,
   IsIn,
   IsOptional,
@@ -15,6 +16,7 @@ import {
 } from 'class-validator';
 import { MediaDto } from '@gitroom/nestjs-libraries/dtos/media/media.dto';
 import { Type } from 'class-transformer';
+import { JSONSchema } from 'class-validator-jsonschema';
 
 // YouTube caps the combined length of all tags at 500 characters.
 // Tags containing whitespace are wrapped in quotes by YouTube, which adds
@@ -64,8 +66,10 @@ export class YoutubeTagsSettings {
 }
 
 export class YoutubeSettingsDto {
+  // YouTube's own limits only (title 1-100 characters), the Required Minimum
+  // Functionality does not allow more
   @IsString()
-  @MinLength(2)
+  @MinLength(1)
   @MaxLength(100)
   @IsDefined()
   title: string;
@@ -83,14 +87,12 @@ export class YoutubeSettingsDto {
   @Type(() => MediaDto)
   thumbnail?: MediaDto;
 
-  // Sent as status.containsSyntheticMedia (altered or synthetic content
-  // disclosure); on unless set to false.
-  @IsOptional()
-  containsSyntheticMedia?: boolean;
-
-  // Playlist the video is added to once it is uploaded.
   @IsOptional()
   @IsString()
+  @JSONSchema({
+    description:
+      'ID of a playlist on the channel that the video is added to once it is uploaded. A playlist that is missing or full is skipped, the video still publishes.',
+  })
   playlistId?: string;
 
   @IsArray()
@@ -99,4 +101,12 @@ export class YoutubeSettingsDto {
   @IsYoutubeTagsLength()
   @Type(() => YoutubeTagsSettings)
   tags: YoutubeTagsSettings[];
+
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
+      'Discloses that the video has realistic altered or AI generated content (YouTube shows its altered or synthetic content label). YouTube asks for it only when the content looks realistic, not for animation or clearly unrealistic content. On unless set to false.',
+  })
+  made_with_ai?: boolean;
 }

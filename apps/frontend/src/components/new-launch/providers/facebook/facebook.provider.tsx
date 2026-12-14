@@ -36,11 +36,11 @@ const videoFormat = [
   },
   {
     value: 'reel',
-    label: 'Reel (AI label set automatically)',
+    label: 'Reel (3 to 90s)',
   },
   {
     value: 'video',
-    label: 'Page video (any length, label AI by hand)',
+    label: 'Page video (any length)',
   },
 ];
 

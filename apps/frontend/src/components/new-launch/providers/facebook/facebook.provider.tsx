@@ -36,11 +36,11 @@ const videoFormat = [
   },
   {
     value: 'reel',
-    label: 'Reel (AI label set automatically)',
+    label: 'Reel (3 to 90s)',
   },
   {
     value: 'video',
-    label: 'Page video (any length, label AI by hand)',
+    label: 'Page video (any length)',
   },
 ];
 
@@ -107,19 +107,17 @@ export const FacebookSettings = () => {
               </option>
             ))}
           </Select>
-          <div className="mb-[18px]">
-            <Checkbox
-              label={t(
-                'facebook_made_with_ai_reels',
-                'Made with AI (text, photo and Reel posts)'
-              )}
-              {...register('made_with_ai', {
-                value: true,
-              })}
-            />
-          </div>
         </>
       )}
+
+      <div className="mb-[18px]">
+        <Checkbox
+          label={t('label_made_with_ai', 'Made with AI')}
+          {...register('made_with_ai', {
+            value: true,
+          })}
+        />
+      </div>
 
       {presetAvailable && (
         <>

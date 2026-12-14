@@ -45,6 +45,7 @@ type FacebookStoryPending = {
   items: { kind: 'video' | 'photo'; mediaId: string }[];
   publishedCount: number;
   lastPostId: string;
+  madeWithAi?: boolean;
   attempting?: number | null;
   confirmed?: boolean;
 };
@@ -60,6 +61,8 @@ type FacebookReelPending = {
 type FacebookVideoPending = {
   postType: 'video';
   videoId: string;
+  // optional: Page videos queued before v2.26.4 have no flag and stay unlabeled
+  madeWithAi?: boolean;
 };
 
 type FacebookPending =
@@ -92,13 +95,14 @@ const AI_DISCLOSURE_TIMEOUT = 30_000;
 @Rules(
   [
     "Facebook posts can be text only, or include photos or a video. If it's a story, it must have at least one attachment (photo or video), and each media is published as a separate story. Video posts (not stories) are published as Reels (vertical, 3 to 90 seconds) when they are 90 seconds or shorter, and as normal Page videos (any length) when longer; video_format can force either. Video posts can carry an optional title.",
-    'made_with_ai labels the post as AI generated and is on unless set to false. It applies to text, link and photo posts and to videos published as Reels - Facebook has no AI label for normal Page videos and stories, so it is discarded for those. Never tell the user that a Page video or a story will be marked as AI.',
+    'made_with_ai labels the post as AI generated and is on unless set to false. It applies to every post type and to stories. A normal Page video gets the label once Facebook finishes processing it.',
   ].join(' ')
 )
 export class FacebookProvider extends SocialAbstract implements SocialProvider {
   identifier = 'facebook';
   name = 'Facebook Page';
   isBetweenSteps = true;
+  multiAdd = true;
   pageRequiredToPost = true;
   noRefreshBeforeCall = true;
   // Page insights keep two years and allow 90 days per since/until request
@@ -780,16 +784,16 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
             items,
             publishedCount: 0,
             lastPostId: '',
-          },
+            madeWithAi: this.madeWithAi(firstPost?.settings),
+          } satisfies FacebookStoryPending,
         },
       ];
     }
 
-    // Short videos go out as Reels: only /video_reels takes the
-    // is_ai_generated self-disclosure, /{page}/videos documents no AI field
-    // (it takes an is_ai_generated without error, but the field can't be
-    // read back on any video, so nothing shows it applies). The upload is
-    // invisible until finalizePost sends the finish call.
+    // Short videos go out as Reels, which take is_ai_generated on the finish
+    // call; /{page}/videos takes no AI field, so a Page video gets the label
+    // by an edit of its Page post once processed (finalizePost). The Reel
+    // upload is invisible until finalizePost sends the finish call.
     if (hasExtension(firstPost?.media?.[0]?.path, 'mp4')) {
       if (!(await this.publishAsReel(firstPost))) {
         return this.postPageVideo(id, accessToken, firstPost);
@@ -840,7 +844,7 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
 
   // Reels cap at 90 seconds, so 'auto' only keeps a video a Reel when its
   // length is known to fit. An unreadable length goes out as a Page video:
-  // a long Reel fails outright, a Page video only lacks the API AI label.
+  // a long Reel fails outright, a Page video of a short clip still publishes.
   private async publishAsReel(post: PostDetails<FacebookDto>) {
     const format = post?.settings?.video_format || 'auto';
     if (format !== 'auto') {
@@ -850,7 +854,7 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     const duration = await this.videoDuration(post.media![0].path);
     if (duration === undefined) {
       console.warn(
-        'Facebook: could not read the video length, publishing as a Page video (no AI label)',
+        'Facebook: could not read the video length, publishing as a Page video',
         { path: stripQuery(post.media![0].path) }
       );
       return false;
@@ -895,6 +899,7 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
         pendingData: {
           postType: 'video',
           videoId,
+          madeWithAi: this.madeWithAi(post?.settings),
         } satisfies FacebookVideoPending,
       },
     ];
@@ -967,8 +972,17 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     pendingData: FacebookPending,
     integration: Integration
   ): Promise<PendingCheckResponse> {
-    // published by the upload call itself, nothing left to send
+    // published by the upload call itself; only the AI label is left, which
+    // Facebook accepts once processing finished (checkPostStatus waited for it)
     if (pendingData.postType === 'video') {
+      if (pendingData.madeWithAi) {
+        await this.markVideoAsAiGenerated(
+          integration.internalId,
+          pendingData.videoId,
+          accessToken
+        );
+      }
+
       return {
         status: 'completed',
         postId: pendingData.videoId,
@@ -1023,8 +1037,12 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     const { post_id: storyPostId } = await (
       await this.fetch(
         item.kind === 'video'
-          ? `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${integration.internalId}/video_stories?upload_phase=finish&video_id=${item.mediaId}&access_token=${accessToken}`
-          : `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${integration.internalId}/photo_stories?photo_id=${item.mediaId}&access_token=${accessToken}`,
+          ? `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${integration.internalId}/video_stories?upload_phase=finish&video_id=${item.mediaId}${
+              pendingData.madeWithAi ? '&is_ai_generated=true' : ''
+            }&access_token=${accessToken}`
+          : `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${integration.internalId}/photo_stories?photo_id=${item.mediaId}${
+              pendingData.madeWithAi ? '&is_ai_generated=true' : ''
+            }&access_token=${accessToken}`,
         {
           method: 'POST',
         },
@@ -1149,6 +1167,39 @@ export class FacebookProvider extends SocialAbstract implements SocialProvider {
     } catch (err) {
       console.warn('Facebook did not add the AI generated label to the post', {
         postId,
+        facebook: (err as any)?.details?.[0]?.json,
+        message: (err as any)?.message,
+      });
+    }
+  }
+
+  // Facebook only shows the label on a video when the edit goes to its Page
+  // post, an edit of the video id is accepted and does nothing. The edit is
+  // refused until the video finished processing.
+  private async markVideoAsAiGenerated(
+    id: string,
+    videoId: string,
+    accessToken: string
+  ) {
+    try {
+      const { post_id } = await (
+        await this.fetch(
+          `https://graph.facebook.com/${META_AI_DISCLOSURE_API_VERSION}/${videoId}?fields=post_id&access_token=${accessToken}`,
+          {
+            signal: AbortSignal.timeout(AI_DISCLOSURE_TIMEOUT),
+          },
+          'read video post id'
+        )
+      ).json();
+
+      if (!post_id) {
+        throw new Error('Facebook returned no post id for the video');
+      }
+
+      await this.markAsAiGenerated(`${id}_${post_id}`, accessToken);
+    } catch (err) {
+      console.warn('Facebook did not add the AI generated label to the post', {
+        postId: videoId,
         facebook: (err as any)?.details?.[0]?.json,
         message: (err as any)?.message,
       });

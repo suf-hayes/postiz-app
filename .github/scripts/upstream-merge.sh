@@ -34,7 +34,7 @@ out() { echo "$1=$2" >> "$OUT"; }
 out_list() { { echo "$1<<__END__"; echo "$2"; echo "__END__"; } >> "$OUT"; }
 
 # A namespace of their own, so upstream tags never mix with the fork's -nullspool tags.
-git fetch --quiet --no-tags --force "$UPSTREAM" '+refs/tags/v*:refs/upstream-tags/v*'
+git fetch --quiet --no-tags --force --prune "$UPSTREAM" '+refs/tags/v*:refs/upstream-tags/v*'
 
 if [[ -z "$TAG" ]]; then
   cutoff=$(( $(date +%s) - MIN_AGE_DAYS * 86400 ))

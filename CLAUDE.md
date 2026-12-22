@@ -1,3 +1,9 @@
+## Fork notes (suf-hayes/postiz-app, branch `nullspool`)
+- `GET /public/v1/fork-info` lists fork-only features for API clients. Add a feature name there whenever the fork adds a public-API capability the companion app may use.
+- `nullspool` is the default branch, so scheduled workflows run from it. Upstream's scheduled workflows (`staging-conflicts.yml`, `stale.yml`) need upstream's secrets and its release ones (`build-containers.yml`, `release-from-tag.yml`) publish upstream's images, so all four are deleted here. `.github/scripts/upstream-merge.sh` keeps them deleted when it merges upstream.
+- The `upstream-autopilot` workflow merges each upstream release, once it is 7 days old, into an `upstream-merge/<tag>` branch every Monday, builds the image and opens a PR. On a conflict it fails and lists the files: merge that release by hand, with a merge commit.
+- These notes sit at the top of this file on purpose: upstream appends to the end, and notes there conflicted with upstream v2.28.0.
+
 This project is Postiz, a tool to schedule social media and chat posts to 28+ channels.
 You can add posts to the calendar, they will be added into a workflow and posted at the right time.
 You can find things like:
@@ -80,7 +86,3 @@ const useCommunity = () => {
 - Be extra careful with code invoked by webhooks of external systems (Stripe, RevenueCat and other payment providers), including everything they call down the stack (e.g. `SubscriptionService.createOrUpdateSubscription`, `modifySubscription`, `deleteSubscription`). That code must not throw exceptions: never add a `throw`, and wrap any call that can fail (DB, provider API) so a failure is caught and logged instead of propagating. A webhook that throws leaves billing state half-applied for a paying customer.
 - GAdvisory (gadvisory.org) is where Postiz receives and tracks vulnerability reports, drafts and publishes security advisories, and manages associated CVE and GCVE identifiers. Use the linked report and advisory to keep the affected versions, severity, remediation, and fix release consistent.
 - Use the GAdvisory MCP (gadvisory.org) whenever available, and always use it when investigating or fixing a security vulnerability if it is connected and available. If authentication requires reconnection, instruct the operator to reconnect it. Before drafting or updating an advisory, review previously published advisories for the relevant project, organization, or group and follow their established structure, terminology, and level of detail. Never publish an advisory without an explicit instruction from the user to publish that specific advisory.
-
-## Fork notes (suf-hayes/postiz-app, branch `nullspool`)
-- `GET /public/v1/fork-info` lists fork-only features for API clients. Add a feature name there whenever the fork adds a public-API capability the companion app may use.
-- `nullspool` is the default branch, so scheduled workflows run from it. Upstream's scheduled ones (`staging-conflicts.yml`, `stale.yml`) are deleted here because they need upstream's secrets; drop them again if a rebase brings them back.

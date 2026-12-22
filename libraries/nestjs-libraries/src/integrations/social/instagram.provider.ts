@@ -776,6 +776,45 @@ export class InstagramProvider
     }
   }
 
+  // Log only: whether a media published in the last 15 minutes carries the
+  // caption we sent, to learn if a rejected media_publish went live anyway.
+  private async igLogRecentMediaMatch(
+    containerId: string,
+    igId: string,
+    caption: string,
+    checkToken: string,
+    type: string
+  ) {
+    try {
+      const { data } = await (
+        await this.fetch(
+          `https://${type}/${META_GRAPH_API_VERSION}/${igId}/media?fields=id,caption,timestamp&limit=5&access_token=${checkToken}`,
+          undefined,
+          '',
+          0,
+          true
+        )
+      ).json();
+      const since = Date.now() - 15 * 60 * 1000;
+      const recent = (data || []).filter(
+        (m: { timestamp?: string }) =>
+          new Date(m.timestamp || 0).getTime() >= since
+      );
+      const match = recent.find(
+        (m: { caption?: string }) =>
+          (m.caption || '').trim() === caption.trim()
+      );
+      console.log(
+        `Instagram blocked media_publish for container ${containerId}: recent media ${recent.length}, caption match ${match?.id || 'none'}`
+      );
+    } catch (e) {
+      console.error(
+        `Instagram blocked media_publish for container ${containerId}: recent media read failed`,
+        e
+      );
+    }
+  }
+
   // After a media_publish rejected with 2207032: whether Instagram reports
   // the container as published anyway.
   private async igPublishedFailedMediaCreate(
@@ -837,6 +876,10 @@ export class InstagramProvider
         : ``;
     const isTrialReel = this.assetBoolean(firstPost.settings.is_trial_reel);
     const madeWithAi = this.madeWithAi(firstPost.settings);
+    // is_paid_partnership is only available with Facebook Login
+    const paidPartnership =
+      type === 'graph.facebook.com' &&
+      this.assetBoolean(firstPost.settings.paid_partnership);
     const medias = await Promise.all(
       firstPost?.media?.map(async (m) => {
         const caption =
@@ -893,6 +936,9 @@ export class InstagramProvider
         const itemAiGenerated =
           madeWithAi && !isCarousel ? `&is_ai_generated=true` : ``;
 
+        const itemPaidPartnership =
+          paidPartnership && !isCarousel ? `&is_paid_partnership=true` : ``;
+
         // audio_configuration is only supported for Reels (single video, not a story)
         // and only with Facebook Login (not Instagram Login / graph.instagram.com)
         const audioConfiguration =
@@ -924,7 +970,7 @@ export class InstagramProvider
           try {
             ({ id: photoId } = await (
               await this.fetch(
-                `https://${type}/${META_GRAPH_API_VERSION}/${id}/media?${mediaType}${altText}${isCarousel}${itemCollaborators}${itemAiGenerated}${trialParams}${audioConfiguration}&access_token=${accessToken}${caption}`,
+                `https://${type}/${META_GRAPH_API_VERSION}/${id}/media?${mediaType}${altText}${isCarousel}${itemCollaborators}${itemAiGenerated}${itemPaidPartnership}${trialParams}${audioConfiguration}&access_token=${accessToken}${caption}`,
                 {
                   method: 'POST',
                 }
@@ -974,6 +1020,7 @@ export class InstagramProvider
               }
             : {}),
           ...(madeWithAi ? { madeWithAi } : {}),
+          ...(paidPartnership ? { paidPartnership } : {}),
         },
       },
     ];
@@ -990,6 +1037,7 @@ export class InstagramProvider
       collaborators?: string[];
       madeWithAi?: boolean;
       aiGenerated?: boolean;
+      paidPartnership?: boolean;
     },
     integration: Integration
   ): Promise<PendingCheckResponse> {
@@ -1059,6 +1107,7 @@ export class InstagramProvider
       collaborators?: string[];
       madeWithAi?: boolean;
       aiGenerated?: boolean;
+      paidPartnership?: boolean;
     },
     integration: Integration
   ): Promise<PendingCheckResponse> {
@@ -1143,6 +1192,8 @@ export class InstagramProvider
             pendingData.madeWithAi || pendingData.aiGenerated
               ? `&is_ai_generated=true`
               : ``
+          }${
+            pendingData.paidPartnership ? `&is_paid_partnership=true` : ``
           }&access_token=${accessToken}`,
           {
             method: 'POST',
@@ -1196,6 +1247,14 @@ export class InstagramProvider
       if (!(err instanceof BadBody) || !err.message.includes('blocked')) {
         throw err;
       }
+
+      await this.igLogRecentMediaMatch(
+        creationId!,
+        igId,
+        pendingData.message || '',
+        checkToken,
+        pendingData.type
+      );
 
       mediaId = await this.igPublishedMediaId(
         creationId!,

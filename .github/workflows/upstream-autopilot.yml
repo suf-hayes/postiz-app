@@ -1,0 +1,149 @@
+# Fork autopilot: every Monday, merges the newest upstream Postiz release that is at least 7 days
+# old into an `upstream-merge/<tag>` branch, builds the image the way nullspool-image does, and
+# opens a PR against nullspool. A conflict or a failed build fails the run, so GitHub emails the
+# owner with the reason in the run summary. Merging an autopilot PR starts the
+# v<tag>-nullspool.1 image build. Nothing here deploys: gmktec still updates through update.sh.
+name: upstream-autopilot
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream tag to merge now, e.g. v2.28.0, skipping the 7-day wait (empty = newest 7-day-old release)
+        required: false
+  pull_request:
+    types: [closed]
+    branches: [nullspool]
+
+concurrency: upstream-autopilot
+
+jobs:
+  merge:
+    if: github.event_name != 'pull_request' && github.repository != 'gitroomhq/postiz-app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          ref: nullspool
+          fetch-depth: 0
+          # GITHUB_TOKEN can't push a change to .github/workflows; an optional fine-grained token
+          # with Contents and Workflows write on this repo lets such merges through too.
+          token: ${{ secrets.AUTOPILOT_TOKEN || github.token }}
+
+      - name: Merge the upstream release
+        id: merge
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          .github/scripts/upstream-merge.sh
+
+      - name: Stop on a conflict
+        if: steps.merge.outputs.status == 'conflict'
+        env:
+          TAG: ${{ steps.merge.outputs.tag }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+        run: |
+          {
+            echo "## Upstream $TAG conflicts with nullspool"
+            echo "Merge it by hand (or ask Claude to). Conflicting files:"
+            echo '```'
+            echo "$CONFLICTS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.merge.outputs.status == 'merged'
+
+      - name: Build the image (not pushed)
+        if: steps.merge.outputs.status == 'merged'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.dev
+          platforms: linux/amd64
+          build-args: NEXT_PUBLIC_VERSION=${{ steps.merge.outputs.tag }}-nullspool.1
+          push: false
+          provenance: false
+          sbom: false
+
+      - name: Push the branch and open the PR
+        if: steps.merge.outputs.status == 'merged'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.merge.outputs.tag }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          WORKFLOW_CHANGES: ${{ steps.merge.outputs.workflow_changes }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! git push origin "HEAD:refs/heads/$BRANCH"; then
+            {
+              echo "## Upstream $TAG merged and built, but the push was refused"
+              echo "The merge changes workflow files, which GITHUB_TOKEN may not push:"
+              echo '```'
+              echo "$WORKFLOW_CHANGES"
+              echo '```'
+              echo "Add an AUTOPILOT_TOKEN secret (fine-grained, this repo, Contents and Workflows write) and re-run, or merge $TAG by hand."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cat > pr-body.md <<BODY
+          # What kind of change does this PR introduce?
+
+          Upstream update (whole app). Merges upstream Postiz [$TAG](https://github.com/gitroomhq/postiz-app/releases/tag/$TAG) into nullspool with no conflicts, made by the upstream-autopilot workflow. Upstream's scheduled and release workflows stay deleted; no fork code was edited.
+
+          # Why was this change needed?
+
+          Keeps the fork on current upstream releases. $TAG is at least 7 days old. Read the [upstream release notes](https://github.com/gitroomhq/postiz-app/releases) between the live version and $TAG before deploying.
+
+          # Other information:
+
+          The image built from this branch in [the autopilot run]($RUN_URL). Merge with a **merge commit** (not squash or rebase) so later upstream merges stay small. Merging starts the nullspool-image build of \`$TAG-nullspool.1\`. Deploying it to gmktec is a separate step (\`update.sh $TAG-nullspool.1\` in postiz-deploy).
+
+          # QA
+
+          1. [ ] Open the autopilot run linked above and check that the "Build the image (not pushed)" step passed.
+          2. [ ] Skim the upstream release notes for $TAG for database migrations or breaking changes.
+          3. [ ] After merging, check that nullspool-image ran with release \`$TAG-nullspool.1\` and pushed \`ghcr.io/suf-hayes/postiz-app:$TAG-nullspool.1\`.
+
+          # Checklist:
+
+          - [x] I have filled in the QA section above with real steps to verify this change.
+          BODY
+          if ! url=$(gh pr create --base nullspool --head "$BRANCH" --title "Merge upstream $TAG into nullspool" --body-file pr-body.md); then
+            {
+              echo "## Upstream $TAG merged, built and pushed, but the PR wasn't opened"
+              echo "Turn on Settings > Actions > General > \"Allow GitHub Actions to create and approve pull requests\", or open it by hand:"
+              echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/nullspool...$BRANCH"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "## Opened $url" >> "$GITHUB_STEP_SUMMARY"
+
+  # The PR is merged: build and publish the matching fork image for update.sh to pin.
+  image:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'upstream-merge/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Start nullspool-image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          release="${HEAD_REF#upstream-merge/}-nullspool.1"
+          [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nullspool\.1$ ]] || { echo "bad branch $HEAD_REF"; exit 1; }
+          gh workflow run nullspool-image.yml --repo "$GITHUB_REPOSITORY" --ref nullspool -f release="$release"
+          echo "## Started nullspool-image for $release" >> "$GITHUB_STEP_SUMMARY"

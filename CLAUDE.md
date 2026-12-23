@@ -1,3 +1,9 @@
+## Fork notes (suf-hayes/postiz-app, branch `nullspool`)
+- `GET /public/v1/fork-info` lists fork-only features for API clients. Add a feature name there whenever the fork adds a public-API capability the companion app may use.
+- `nullspool` is the default branch, so scheduled workflows run from it. Upstream's scheduled workflows (`staging-conflicts.yml`, `stale.yml`) need upstream's secrets and its release ones (`build-containers.yml`, `release-from-tag.yml`) publish upstream's images, so all four are deleted here. `.github/scripts/upstream-merge.sh` keeps them deleted when it merges upstream.
+- The `upstream-autopilot` workflow merges each upstream release, once it is 7 days old, into an `upstream-merge/<tag>` branch every Monday, builds the image and opens a PR. On a conflict it fails and lists the files: merge that release by hand, with a merge commit.
+- These notes sit at the top of this file on purpose: upstream appends to the end, and notes there conflicted with upstream v2.28.0.
+
 This project is Postiz, a tool to schedule social media and chat posts to 28+ channels.
 You can add posts to the calendar, they will be added into a workflow and posted at the right time.
 You can find things like:
@@ -82,7 +88,3 @@ const useCommunity = () => {
 - Automated scanner results are scanner findings in GAdvisory, a private triage list that is never public. Do not file them as reports or advisories. Call `preview_scanner_round`, then `import_scanner_round` once the user agrees with the preview. A finding goes from PENDING to TRIAGED, then to PATCHED, DISCARDED (give a reason) or DUPLICATE (name the original). Use `promote_scanner_findings` only for a confirmed finding the user decides to disclose. Reproducers and patches are sealed and can only be downloaded. Never run a reproducer.
 - Before drafting or updating an advisory, read published advisories of the same project, organization or group. Follow their structure, terminology and level of detail. Never publish an advisory unless the user explicitly tells you to publish that specific one.
 - Never discuss an embargoed report or finding in a public issue, pull request or commit message. The commit and pull request of a fix reveal no vulnerability details beyond what the advisory will publish, even where the pull request rules above ask for detail.
-
-## Fork notes (suf-hayes/postiz-app, branch `nullspool`)
-- `GET /public/v1/fork-info` lists fork-only features for API clients. Add a feature name there whenever the fork adds a public-API capability the companion app may use.
-- `nullspool` is the default branch, so scheduled workflows run from it. Upstream's scheduled ones (`staging-conflicts.yml`, `stale.yml`) are deleted here because they need upstream's secrets; drop them again if a rebase brings them back.

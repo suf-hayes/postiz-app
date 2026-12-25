@@ -532,7 +532,10 @@ export class IntegrationsController {
     );
     if (isTherePosts.length) {
       for (const post of isTherePosts) {
-        this._postService.deletePost(org.id, post.group).catch((err) => {});
+        // a deleted channel keeps its videos on the platform
+        this._postService
+          .deletePost(org.id, post.group, false)
+          .catch((err) => {});
       }
     }
 

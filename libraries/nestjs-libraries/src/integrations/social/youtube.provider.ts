@@ -23,6 +23,7 @@ import {
 } from '@gitroom/nestjs-libraries/integrations/social.abstract';
 import * as process from 'node:process';
 import dayjs from 'dayjs';
+import { pick } from 'lodash';
 import { createReadStream, statSync } from 'fs';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
@@ -145,9 +146,14 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     );
   }
 
-  // The video's status while YouTube still holds it for its scheduled publish,
-  // undefined when it is live already, was removed or was never scheduled
-  private async scheduledVideo(accessToken: string, videoId: string) {
+  // The video's status while YouTube still holds it for its scheduled publish
+  // at the post's time (uploaded early), undefined when it is live already,
+  // was removed, or was scheduled in YouTube Studio for another time
+  private async scheduledVideo(
+    accessToken: string,
+    videoId: string,
+    scheduledAt: Date
+  ) {
     const { items } = await (
       await this.fetch(
         `https://www.googleapis.com/youtube/v3/videos?part=status&id=${encodeURIComponent(
@@ -162,7 +168,8 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     if (
       status?.privacyStatus !== 'private' ||
       !status?.publishAt ||
-      !dayjs(status.publishAt).isAfter(dayjs())
+      !dayjs(status.publishAt).isAfter(dayjs()) ||
+      Math.abs(dayjs(status.publishAt).diff(dayjs(scheduledAt), 'second')) > 60
     ) {
       return undefined;
     }
@@ -173,28 +180,23 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
   async rescheduleRelease(
     accessToken: string,
     releaseId: string,
-    settings: YoutubeSettingsDto,
+    scheduledAt: Date,
     date: Date
   ) {
-    // a post that was not uploaded early has nothing scheduled on YouTube:
-    // skip the quota
-    if (!settings?.uploadEarly || !releaseId) {
-      return false;
-    }
-
-    const status = await this.scheduledVideo(accessToken, releaseId);
+    const status = await this.scheduledVideo(
+      accessToken,
+      releaseId,
+      scheduledAt
+    );
     if (!status) {
       return false;
     }
 
     // videos.update replaces every writable status property, so the ones
     // YouTube holds are sent back as they are. A post moved to a time that
-    // has passed is published now.
-    const publishNow = !this.publishesAt(
-      settings,
-      date,
-      EARLY_UPLOAD_MIN_MINUTES
-    );
+    // has passed (or is about to) is published now.
+    const publishNow =
+      dayjs(date).diff(dayjs(), 'minute', true) < EARLY_UPLOAD_MIN_MINUTES;
     await this.fetch(
       'https://www.googleapis.com/youtube/v3/videos?part=status',
       {
@@ -206,13 +208,15 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
         body: JSON.stringify({
           id: releaseId,
           status: {
+            ...pick(status, [
+              'license',
+              'embeddable',
+              'publicStatsViewable',
+              'selfDeclaredMadeForKids',
+              'containsSyntheticMedia',
+            ]),
             privacyStatus: publishNow ? 'public' : 'private',
             ...(publishNow ? {} : { publishAt: dayjs(date).toISOString() }),
-            license: status.license,
-            embeddable: status.embeddable,
-            publicStatsViewable: status.publicStatsViewable,
-            selfDeclaredMadeForKids: status.selfDeclaredMadeForKids,
-            containsSyntheticMedia: status.containsSyntheticMedia,
           },
         }),
       },
@@ -225,28 +229,40 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
   async deleteRelease(
     accessToken: string,
     releaseId: string,
-    settings: YoutubeSettingsDto
+    scheduledAt: Date
   ) {
-    if (!settings?.uploadEarly || !releaseId) {
-      return false;
-    }
-
     // only a video that never went live: deleting the post of a published
     // video keeps the video, like for every other post
-    if (!(await this.scheduledVideo(accessToken, releaseId))) {
+    if (!(await this.scheduledVideo(accessToken, releaseId, scheduledAt))) {
       return false;
     }
 
-    await this.fetch(
+    // videos.delete answers 204, which this.fetch treats as a failure
+    const response = await fetch(
       `https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(
         releaseId
       )}`,
       {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}` },
-      },
-      this.identifier
+        // @ts-ignore - undici-only option, not in the lib.dom RequestInit type
+        dispatcher: getSsrfSafeDispatcher(),
+      }
     );
+
+    if (response.status === 401) {
+      throw new RefreshToken(this.identifier, '{}', '{}');
+    }
+
+    // 404: removed on YouTube in the meantime
+    if (!response.ok && response.status !== 404) {
+      throw new BadBody(
+        this.identifier,
+        await response.text().catch(() => '{}'),
+        '{}',
+        'Could not delete the scheduled video'
+      );
+    }
 
     return true;
   }

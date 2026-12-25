@@ -241,19 +241,21 @@ export class PostsService {
       }
     }
 
-    const settings = JSON.parse(post.settings || '{}');
+    // the platform's own scheduled time matching the post's is what marks
+    // an early upload: the settings can be edited after it, the date only
+    // changes here
     try {
       return move
         ? await integrationProvider.rescheduleRelease!(
             getIntegration.token,
             post.releaseId,
-            settings,
+            post.publishDate,
             change.date
           )
         : await integrationProvider.deleteRelease!(
             getIntegration.token,
             post.releaseId,
-            settings
+            post.publishDate
           );
     } catch (err) {
       if (err instanceof RefreshToken && !forceRefresh) {
@@ -1093,13 +1095,15 @@ export class PostsService {
       });
   }
 
-  async deletePost(orgId: string, group: string) {
+  async deletePost(orgId: string, group: string, deleteRelease = true) {
     // a video the platform still holds for its scheduled publish would go
     // live after its post is gone
-    const rootPost = (
-      await this._postRepository.getPostsByGroup(orgId, group)
-    ).find((p) => !p.parentPostId);
-    await this.changeScheduledRelease(rootPost || null, { delete: true });
+    if (deleteRelease) {
+      const rootPost = (
+        await this._postRepository.getPostsByGroup(orgId, group)
+      ).find((p) => !p.parentPostId);
+      await this.changeScheduledRelease(rootPost || null, { delete: true });
+    }
 
     const post = await this._postRepository.deletePost(orgId, group);
 

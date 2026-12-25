@@ -48,7 +48,6 @@ const YoutubeSettings: FC = () => {
   // the thumbnail is set from the media settings now, older posts may still
   // carry one here, and it wins over the media thumbnail
   const thumbnail = useWatch({ control, name: 'thumbnail' });
-  const privacy = useWatch({ control, name: 'type' });
   // the post text is the video description (snippet.description), cleaned
   // the same way as when it is posted
   const description = useMemo(() => {
@@ -119,23 +118,21 @@ const YoutubeSettings: FC = () => {
           })}
         />
       </div>
-      {(privacy || 'public') === 'public' && (
-        <div className="mt-[18px] flex flex-col gap-[6px]">
-          <Checkbox
-            label={t(
-              'youtube_upload_early',
-              'Upload early, YouTube publishes it at the post time'
-            )}
-            {...register('uploadEarly')}
-          />
-          <div className="text-[12px] opacity-70">
-            {t(
-              'youtube_upload_early_description',
-              "The video goes up private as soon as you schedule the post, so you can set what only YouTube Studio has, like a Short's related video, before it goes live. Moving or deleting the post here changes it on YouTube too."
-            )}
-          </div>
+      <div className="mt-[18px] flex flex-col gap-[6px]">
+        <Checkbox
+          label={t(
+            'youtube_upload_early',
+            'Upload early, YouTube publishes it at the post time'
+          )}
+          {...register('uploadEarly')}
+        />
+        <div className="text-[12px] opacity-70">
+          {t(
+            'youtube_upload_early_description',
+            "Public videos only. The video goes up private as soon as you schedule the post, so you can set what only YouTube Studio has, like a Short's related video, before it goes live. Moving or deleting the post here changes it on YouTube too; once uploaded, change its title, description or video in YouTube Studio."
+          )}
         </div>
-      )}
+      </div>
       {!!thumbnail?.path && (
         <div className="mt-[20px] flex items-center gap-[10px] text-[12px]">
           <div className="flex-1">

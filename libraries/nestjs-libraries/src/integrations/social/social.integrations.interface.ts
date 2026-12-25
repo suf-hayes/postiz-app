@@ -73,14 +73,14 @@ export interface IAuthenticator {
   rescheduleRelease?(
     accessToken: string,
     releaseId: string,
-    settings: any,
+    scheduledAt: Date,
     date: Date
-  ): Promise<boolean>; // Moves a release that was uploaded ahead and that the platform still holds for its scheduled time, false when there is none (never uploaded ahead, already live or removed)
+  ): Promise<boolean>; // Moves to `date` a release the platform still holds for its own scheduled publish at `scheduledAt` (the post's time, so uploaded early), false when there is none (never uploaded early, already live or removed)
   deleteRelease?(
     accessToken: string,
     releaseId: string,
-    settings: any
-  ): Promise<boolean>; // Deletes a release that was uploaded ahead and that the platform still holds for its scheduled time, false when there is none
+    scheduledAt: Date
+  ): Promise<boolean>; // Deletes a release the platform still holds for its own scheduled publish at `scheduledAt`, false when there is none
 }
 
 export interface AnalyticsBreakdown {

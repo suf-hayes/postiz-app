@@ -29,6 +29,12 @@ import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
 import { DashboardFunction } from '@gitroom/nestjs-libraries/integrations/dashboard.function.decorator';
 
+// Upload early: how far ahead of the post's time the post must be scheduled
+// to be uploaded at once, and how far ahead the upload must start to still
+// get YouTube's scheduled publish (publishAt must be in the future)
+const EARLY_UPLOAD_LEAD_MINUTES = 15;
+const EARLY_UPLOAD_MIN_MINUTES = 2;
+
 const clientAndYoutube = () => {
   const client = new google.auth.OAuth2({
     clientId: process.env.YOUTUBE_CLIENT_ID,
@@ -88,7 +94,8 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
   }
 
   override async checkValidity(
-    items: Array<ValidityMedia[]>
+    items: Array<ValidityMedia[]>,
+    settings?: YoutubeSettingsDto
   ): Promise<string | true> {
     const [firstItems] = items ?? [];
     if (items?.[0]?.length !== 1) {
@@ -97,6 +104,150 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
     if ((firstItems?.[0]?.path?.indexOf?.('mp4') ?? -1) === -1) {
       return 'Item must be a video';
     }
+    if (settings?.uploadEarly) {
+      // YouTube's scheduled publish (status.publishAt) always makes the video
+      // public
+      if (settings.type !== 'public') {
+        return 'Upload early works only for a public video: YouTube makes it public at the post time';
+      }
+      // the follow-ups would be posted at upload time, on a video that is
+      // still private
+      if ((items?.length ?? 0) > 1) {
+        return 'A video that is uploaded early cannot have follow-up comments';
+      }
+    }
+    return true;
+  }
+
+  // Upload early: the video goes up as soon as the post is scheduled, private,
+  // and YouTube itself publishes it at the post's time (status.publishAt). It
+  // leaves time for what only YouTube Studio can set, like a Short's related
+  // video. Too close to the post's time it is uploaded at that time like any
+  // other post: YouTube needs a publishAt in the future.
+  uploadDate(settings: YoutubeSettingsDto, publishDate: Date) {
+    return this.publishesAt(settings, publishDate, EARLY_UPLOAD_LEAD_MINUTES)
+      ? new Date()
+      : undefined;
+  }
+
+  // The lead is smaller here than in uploadDate: the upload starts right after
+  // that check, so a post that woke early still gets its publishAt
+  private publishesAt(
+    settings: YoutubeSettingsDto,
+    publishDate: Date | undefined,
+    minutes: number
+  ) {
+    return (
+      !!settings?.uploadEarly &&
+      settings.type === 'public' &&
+      !!publishDate &&
+      dayjs(publishDate).diff(dayjs(), 'minute', true) >= minutes
+    );
+  }
+
+  // The video's status while YouTube still holds it for its scheduled publish,
+  // undefined when it is live already, was removed or was never scheduled
+  private async scheduledVideo(accessToken: string, videoId: string) {
+    const { items } = await (
+      await this.fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=status&id=${encodeURIComponent(
+          videoId
+        )}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        this.identifier
+      )
+    ).json();
+
+    const status = items?.[0]?.status;
+    if (
+      status?.privacyStatus !== 'private' ||
+      !status?.publishAt ||
+      !dayjs(status.publishAt).isAfter(dayjs())
+    ) {
+      return undefined;
+    }
+
+    return status;
+  }
+
+  async rescheduleRelease(
+    accessToken: string,
+    releaseId: string,
+    settings: YoutubeSettingsDto,
+    date: Date
+  ) {
+    // a post that was not uploaded early has nothing scheduled on YouTube:
+    // skip the quota
+    if (!settings?.uploadEarly || !releaseId) {
+      return false;
+    }
+
+    const status = await this.scheduledVideo(accessToken, releaseId);
+    if (!status) {
+      return false;
+    }
+
+    // videos.update replaces every writable status property, so the ones
+    // YouTube holds are sent back as they are. A post moved to a time that
+    // has passed is published now.
+    const publishNow = !this.publishesAt(
+      settings,
+      date,
+      EARLY_UPLOAD_MIN_MINUTES
+    );
+    await this.fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=status',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify({
+          id: releaseId,
+          status: {
+            privacyStatus: publishNow ? 'public' : 'private',
+            ...(publishNow ? {} : { publishAt: dayjs(date).toISOString() }),
+            license: status.license,
+            embeddable: status.embeddable,
+            publicStatsViewable: status.publicStatsViewable,
+            selfDeclaredMadeForKids: status.selfDeclaredMadeForKids,
+            containsSyntheticMedia: status.containsSyntheticMedia,
+          },
+        }),
+      },
+      this.identifier
+    );
+
+    return true;
+  }
+
+  async deleteRelease(
+    accessToken: string,
+    releaseId: string,
+    settings: YoutubeSettingsDto
+  ) {
+    if (!settings?.uploadEarly || !releaseId) {
+      return false;
+    }
+
+    // only a video that never went live: deleting the post of a published
+    // video keeps the video, like for every other post
+    if (!(await this.scheduledVideo(accessToken, releaseId))) {
+      return false;
+    }
+
+    await this.fetch(
+      `https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(
+        releaseId
+      )}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+      this.identifier
+    );
+
     return true;
   }
 
@@ -709,7 +860,18 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
               : {}),
           },
           status: {
-            privacyStatus: settings.type,
+            // uploaded early: private until YouTube publishes it at the
+            // post's time
+            ...(this.publishesAt(
+              settings,
+              firstPost?.publishDate,
+              EARLY_UPLOAD_MIN_MINUTES
+            )
+              ? {
+                  privacyStatus: 'private',
+                  publishAt: dayjs(firstPost.publishDate).toISOString(),
+                }
+              : { privacyStatus: settings.type }),
             selfDeclaredMadeForKids: settings.selfDeclaredMadeForKids === 'yes',
             ...(this.madeWithAi(settings)
               ? { containsSyntheticMedia: true }

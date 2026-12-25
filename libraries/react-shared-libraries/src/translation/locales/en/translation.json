@@ -1184,5 +1184,7 @@
   "could_not_delete_account": "Could not delete your account",
   "go_to_dashboard": "Go to dashboard",
   "account_already_deleted": "This account has already been deleted.",
-  "reconnect_to_fix_note": "Reconnecting the channel is required to fix this for future posts, click this icon to reconnect."
+  "reconnect_to_fix_note": "Reconnecting the channel is required to fix this for future posts, click this icon to reconnect.",
+  "youtube_upload_early": "Upload early, YouTube publishes it at the post time",
+  "youtube_upload_early_description": "The video goes up private as soon as you schedule the post, so you can set what only YouTube Studio has, like a Short's related video, before it goes live. Moving or deleting the post here changes it on YouTube too."
 }

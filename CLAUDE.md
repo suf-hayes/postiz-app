@@ -2,6 +2,7 @@
 - `GET /public/v1/fork-info` lists fork-only features for API clients. Add a feature name there whenever the fork adds a public-API capability the companion app may use.
 - `nullspool` is the default branch, so scheduled workflows run from it. Upstream's scheduled workflows (`staging-conflicts.yml`, `stale.yml`) need upstream's secrets and its release ones (`build-containers.yml`, `release-from-tag.yml`) publish upstream's images, so all four are deleted here. `.github/scripts/upstream-merge.sh` keeps them deleted when it merges upstream.
 - The `upstream-autopilot` workflow merges each upstream release, once it is 7 days old, into an `upstream-merge/<tag>` branch every Monday, builds the image and opens a PR. On a conflict it fails and lists the files: merge that release by hand, with a merge commit.
+- Fork-only post workflow versions are named after the upstream version they extend (`post.workflow.v1.1.3.nullspool.1.ts`, `postWorkflowV113Nullspool1`), so an upstream v1.1.4 never collides with one. When upstream adds a newer post workflow, port the fork's changes into a new `nullspool` version of it and point `startWorkflow` and `searchForMissingThreeHoursPosts` at it.
 - These notes sit at the top of this file on purpose: upstream appends to the end, and notes there conflicted with upstream v2.28.0.
 
 This project is Postiz, a tool to schedule social media and chat posts to 28+ channels.

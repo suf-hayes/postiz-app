@@ -95,6 +95,14 @@ export class YoutubeSettingsDto {
   })
   playlistId?: string;
 
+  @IsOptional()
+  @IsBoolean()
+  @JSONSchema({
+    description:
+      "Uploads the video as soon as the post is scheduled, private, and YouTube publishes it at the post time (its own scheduled publish), so settings that only YouTube Studio has, like a Short's related video, can be set before it goes live. Moving the post moves the scheduled time on YouTube, deleting the post deletes the video while it is still scheduled. Needs type public and no follow-up comments. A post scheduled less than 15 minutes ahead is uploaded at its time like any other.",
+  })
+  uploadEarly?: boolean;
+
   @IsArray()
   @IsOptional()
   @ValidateNested({ each: true })

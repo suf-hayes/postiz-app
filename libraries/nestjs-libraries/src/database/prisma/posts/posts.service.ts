@@ -186,6 +186,89 @@ export class PostsService {
     return this._postRepository.getPostById(postId, orgId);
   }
 
+  // A published post whose release the platform still holds for its own
+  // scheduled publish (uploaded early) is moved or deleted there too. true
+  // when the platform held it, so the post must never be published again:
+  // the platform publishes it. A channel that can't be reached is skipped,
+  // any other failure stops the change, so Postiz and the platform agree.
+  private async changeScheduledRelease(
+    post: (Post & { integration?: Integration | null }) | null,
+    change: { date: Date } | { delete: true },
+    forceRefresh = false
+  ): Promise<boolean> {
+    if (post?.state !== 'PUBLISHED' || !post.releaseId || !post.integration) {
+      return false;
+    }
+
+    const integrationProvider = this._integrationManager.getSocialIntegration(
+      post.integration.providerIdentifier
+    );
+
+    const move = 'date' in change;
+    if (
+      !integrationProvider ||
+      (move
+        ? !integrationProvider.rescheduleRelease
+        : !integrationProvider.deleteRelease)
+    ) {
+      return false;
+    }
+
+    const getIntegration = post.integration;
+    if (
+      getIntegration.deletedAt ||
+      getIntegration.disabled ||
+      getIntegration.refreshNeeded
+    ) {
+      return false;
+    }
+
+    if (
+      (dayjs(getIntegration.tokenExpiration).isBefore(dayjs()) &&
+        !integrationProvider.noRefreshBeforeCall) ||
+      forceRefresh
+    ) {
+      const data = await this._refreshIntegrationService.refresh(
+        getIntegration
+      );
+      if (!data || !data.accessToken) {
+        return false;
+      }
+
+      getIntegration.token = data.accessToken;
+      if (integrationProvider.refreshWait) {
+        await timer(10000);
+      }
+    }
+
+    const settings = JSON.parse(post.settings || '{}');
+    try {
+      return move
+        ? await integrationProvider.rescheduleRelease!(
+            getIntegration.token,
+            post.releaseId,
+            settings,
+            change.date
+          )
+        : await integrationProvider.deleteRelease!(
+            getIntegration.token,
+            post.releaseId,
+            settings
+          );
+    } catch (err) {
+      if (err instanceof RefreshToken && !forceRefresh) {
+        return this.changeScheduledRelease(post, change, true);
+      }
+
+      console.log(err);
+      throw new BadRequestException(
+        `Could not ${move ? 'move' : 'delete'} the post that is scheduled on ${
+          integrationProvider.name
+        }, please try again`
+      );
+    }
+  }
+
   async getPostTimeline(postId: string, orgId: string) {
     return this._postRepository.getPostTimeline(postId, orgId);
   }
@@ -1011,6 +1094,13 @@ export class PostsService {
   }
 
   async deletePost(orgId: string, group: string) {
+    // a video the platform still holds for its scheduled publish would go
+    // live after its post is gone
+    const rootPost = (
+      await this._postRepository.getPostsByGroup(orgId, group)
+    ).find((p) => !p.parentPostId);
+    await this.changeScheduledRelease(rootPost || null, { delete: true });
+
     const post = await this._postRepository.deletePost(orgId, group);
 
     if (post?.id) {
@@ -1086,7 +1176,7 @@ export class PostsService {
     try {
       await this._temporalService.client
         .getRawClient()
-        ?.workflow.start('postWorkflowV113', {
+        ?.workflow.start('postWorkflowV113Nullspool1', {
           workflowId: `post_${postId}`,
           taskQueue: 'main',
           workflowIdConflictPolicy: 'TERMINATE_EXISTING',
@@ -1292,12 +1382,31 @@ export class PostsService {
         content: removeLinks ? stripLinks(updateContent[i]) : updateContent[i],
       }));
 
-      const { posts } = await this._postRepository.createOrUpdatePost(
-        body.type,
-        orgId,
+      const date =
         body.type === 'now'
           ? dayjs().format('YYYY-MM-DDTHH:mm:00')
-          : post.date || body.date,
+          : post.date || body.date;
+
+      // A published post the platform still holds for its own scheduled
+      // publish (uploaded early) moves there instead of being published a
+      // second time. Its stored settings say how it was uploaded.
+      const existing =
+        body.type !== 'draft' && post.value?.[0]?.id
+          ? await this._postRepository.getPostById(post.value[0].id, orgId)
+          : null;
+      const type =
+        existing &&
+        !existing.parentPostId &&
+        (await this.changeScheduledRelease(existing, {
+          date: dayjs(date).toDate(),
+        }))
+          ? 'update'
+          : body.type;
+
+      const { posts } = await this._postRepository.createOrUpdatePost(
+        type,
+        orgId,
+        date,
         post,
         body.tags,
         creationMethod,
@@ -1323,7 +1432,7 @@ export class PostsService {
         posts.filter((p) => existingIds.includes(p.id))
       );
 
-      if (body.type !== 'update') {
+      if (type !== 'update') {
         this.startWorkflow(
           post.settings.__type.split('-')[0].toLowerCase(),
           posts[0].id,
@@ -1560,6 +1669,16 @@ export class PostsService {
   ) {
     const getPostById = await this._postRepository.getPostById(id, orgId);
     const queued = getPostById.state === 'QUEUE';
+
+    // The platform holds the post for its own scheduled publish: it moves
+    // there, and is never published a second time
+    if (
+      await this.changeScheduledRelease(getPostById, {
+        date: dayjs(date).toDate(),
+      })
+    ) {
+      action = 'update';
+    }
 
     if (queued && action !== 'schedule' && dayjs(date).isBefore(dayjs())) {
       throw new BadRequestException(

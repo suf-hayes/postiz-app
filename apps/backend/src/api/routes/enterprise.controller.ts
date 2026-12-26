@@ -151,7 +151,10 @@ export class EnterpriseController {
       );
       if (isTherePosts.length) {
         for (const post of isTherePosts) {
-          this._postsService.deletePost(org.id, post.group).catch(() => {});
+          // a deleted channel keeps its videos on the platform
+          this._postsService
+            .deletePost(org.id, post.group, false)
+            .catch(() => {});
         }
       }
 

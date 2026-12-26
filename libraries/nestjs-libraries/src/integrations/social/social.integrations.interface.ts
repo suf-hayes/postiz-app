@@ -69,6 +69,18 @@ export interface IAuthenticator {
     id: string,
     accessToken: string
   ): Promise<{ id: string; url: string }[]>;
+  uploadDate?(settings: any, publishDate: Date): Date | undefined; // When to start publishing a post the platform itself publishes at its scheduled time (uploaded ahead), undefined to publish at the post's time
+  rescheduleRelease?(
+    accessToken: string,
+    releaseId: string,
+    scheduledAt: Date,
+    date: Date
+  ): Promise<boolean>; // Moves to `date` a release the platform still holds for its own scheduled publish at `scheduledAt` (the post's time, so uploaded early), false when there is none (never uploaded early, already live or removed)
+  deleteRelease?(
+    accessToken: string,
+    releaseId: string,
+    scheduledAt: Date
+  ): Promise<boolean>; // Deletes a release the platform still holds for its own scheduled publish at `scheduledAt`, false when there is none
 }
 
 export interface AnalyticsBreakdown {
@@ -184,6 +196,7 @@ export type PostDetails<T = any> = {
   settings: T;
   media?: MediaContent[];
   poll?: PollDetails;
+  publishDate?: Date; // The post's scheduled time
 };
 
 export type PollDetails = {

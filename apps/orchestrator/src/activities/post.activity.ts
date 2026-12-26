@@ -125,7 +125,7 @@ export class PostActivity {
 
       await this._temporalService.client
         .getRawClient()
-        .workflow.signalWithStart('postWorkflowV113', {
+        .workflow.signalWithStart('postWorkflowV113Nullspool1', {
           workflowId: `post_${post.id}`,
           taskQueue: 'main',
           signal: 'poke',
@@ -181,6 +181,27 @@ export class PostActivity {
     }
 
     return reanchorInterval(post);
+  }
+
+  // A provider that uploads ahead and lets the platform publish at the post's
+  // time says when to start: null publishes at the post's time like before
+  @ActivityMethod()
+  async getUploadDate(orgId: string, postId: string): Promise<string | null> {
+    const post = await this._postService.getPostById(postId, orgId);
+    if (!post?.integration || post.deletedAt) {
+      return null;
+    }
+
+    const getIntegration = this._integrationManager.getSocialIntegration(
+      post.integration.providerIdentifier
+    );
+
+    const uploadDate = getIntegration?.uploadDate?.(
+      JSON.parse(post.settings || '{}'),
+      post.publishDate
+    );
+
+    return uploadDate ? uploadDate.toISOString() : null;
   }
 
   @ActivityMethod()
@@ -475,6 +496,8 @@ export class PostActivity {
           JSON.parse(p.image || '[]'),
           getIntegration?.convertToJPEG || false
         ),
+        // the workflow passes the post through JSON, the date arrives as a string
+        publishDate: p.publishDate ? new Date(p.publishDate) : undefined,
       }))
     );
 

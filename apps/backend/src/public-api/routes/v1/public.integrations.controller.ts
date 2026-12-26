@@ -267,7 +267,7 @@ export class PublicIntegrationsController {
     Sentry.metrics.count('public_api-request', 1);
     return {
       fork: 'nullspool',
-      features: ['post-media', 'facebook-page-video'],
+      features: ['post-media', 'facebook-page-video', 'youtube-upload-early'],
     };
   }
 
@@ -616,7 +616,10 @@ export class PublicIntegrationsController {
     );
     if (isTherePosts.length) {
       for (const post of isTherePosts) {
-        this._postsService.deletePost(org.id, post.group).catch(() => {});
+        // a deleted channel keeps its videos on the platform
+        this._postsService
+          .deletePost(org.id, post.group, false)
+          .catch(() => {});
       }
     }
 

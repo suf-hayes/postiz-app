@@ -1591,6 +1591,29 @@ export class InstagramProvider
     addBreakdowns(reachByFollowers, 'Audience', followers, false);
     addBreakdowns(viewsByFollowers, 'Audience', followers, false);
 
+    // The follower total. The follower_count insight above is new followers
+    // per day, and Instagram returns nothing for it on small accounts.
+    // followers_count is the profile's own field, on both Graph hosts.
+    const followersCount = await fetch(
+      `https://${type}/${META_GRAPH_API_VERSION}/${id}?fields=followers_count&access_token=${accessToken}`
+    )
+      .then((res) => res.json())
+      .then((res) => res?.followers_count)
+      .catch(() => undefined);
+    if (typeof followersCount === 'number') {
+      analytics.push({
+        label: 'Followers',
+        percentageChange: 0,
+        aggregation: 'latest',
+        data: [
+          {
+            total: String(followersCount),
+            date: dayjs().format('YYYY-MM-DD'),
+          },
+        ],
+      });
+    }
+
     return analytics;
   }
 

@@ -426,16 +426,21 @@ export class PostsService {
       return [];
     }
 
-    if (post.releaseId === 'missing') {
-      return { missing: true };
-    }
-
     const integrationProvider = this._integrationManager.getSocialIntegration(
       post.integration.providerIdentifier
     );
 
+    // A draft sent to the user's inbox (TikTok UPLOAD) is stored as 'missing'.
+    // A provider that can resolve it (resolveReleaseId) gets the chance below,
+    // once the user has published the draft; any other provider has nothing
+    // to ask, so it is answered here without touching the token.
+    const draft = post.releaseId === 'missing';
+    if (draft && !integrationProvider.resolveReleaseId) {
+      return { missing: true };
+    }
+
     if (!integrationProvider.postAnalytics) {
-      return [];
+      return draft ? { missing: true } : [];
     }
 
     const getIntegration = post.integration!;
@@ -480,6 +485,10 @@ export class PostsService {
 
     try {
       const { releaseId } = await this.resolveRelease(orgId, post);
+      // still a draft: not published in the app yet, or TikTok has no post id
+      if (releaseId === 'missing') {
+        return { missing: true };
+      }
 
       const loadAnalytics = this._integrationService.withPeriodTotals(
         await integrationProvider.postAnalytics(

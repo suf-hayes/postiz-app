@@ -225,7 +225,7 @@ export class PostsRepository {
   async getPosts(
     orgId: string,
     query: GetPostsDto,
-    options: { includeMedia?: boolean } = {}
+    includeAttachments = false
   ) {
     // Use the provided start and end dates directly
     const startDate = dayjs.utc(query.startDate).toDate();
@@ -263,7 +263,7 @@ export class PostsRepository {
       group: true,
       creationMethod: true,
       settings: true,
-      image: !!options.includeMedia,
+      ...(includeAttachments ? { image: true } : {}),
       tags: {
         where: {
           tag: {

@@ -439,7 +439,7 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
 
   override async checkPostStatus(
     accessToken: string,
-    pendingData: { bufferPostId: string },
+    pendingData: { bufferPostId: string; linkChecks?: number },
     integration: Integration
   ): Promise<PendingCheckResponse> {
     const { apiKey } = this.details(integration);
@@ -467,6 +467,11 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
     }
 
     if (post?.status === 'sent') {
+      // The TikTok link can follow a little later; give it ~2 minutes.
+      const linkChecks = (pendingData.linkChecks || 0) + 1;
+      if (!post.externalLink && linkChecks <= 6) {
+        return { status: 'pending', pendingData: { ...pendingData, linkChecks } };
+      }
       const [, videoId] = post.externalLink?.match(/\/video\/(\d+)/) || [];
       return {
         status: 'completed',

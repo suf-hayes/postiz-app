@@ -40,6 +40,7 @@ import { WhopProvider } from '@gitroom/nestjs-libraries/integrations/social/whop
 import { MeweProvider } from '@gitroom/nestjs-libraries/integrations/social/mewe.provider';
 import { TumblrProvider } from '@gitroom/nestjs-libraries/integrations/social/tumblr.provider';
 import { NullspoolProvider } from '@gitroom/nestjs-libraries/integrations/social/nullspool.provider';
+import { BufferProvider } from '@gitroom/nestjs-libraries/integrations/social/buffer.provider';
 
 export const socialIntegrationList: Array<SocialAbstract & SocialProvider> = [
   new XProvider(),
@@ -78,6 +79,7 @@ export const socialIntegrationList: Array<SocialAbstract & SocialProvider> = [
   new MeweProvider(),
   new TumblrProvider(),
   new NullspoolProvider(),
+  new BufferProvider(),
   // new MastodonCustomProvider(),
 ];
 

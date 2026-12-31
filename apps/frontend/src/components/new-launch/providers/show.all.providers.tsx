@@ -41,6 +41,7 @@ import WhopProvider from '@gitroom/frontend/components/new-launch/providers/whop
 import MeweProvider from '@gitroom/frontend/components/new-launch/providers/mewe/mewe.provider';
 import TumblrProvider from '@gitroom/frontend/components/new-launch/providers/tumblr/tumblr.provider';
 import NullspoolProvider from '@gitroom/frontend/components/new-launch/providers/nullspool/nullspool.provider';
+import BufferProvider from '@gitroom/frontend/components/new-launch/providers/buffer/buffer.provider';
 
 export const Providers = [
   {
@@ -162,6 +163,10 @@ export const Providers = [
   {
     identifier: 'nullspool',
     component: NullspoolProvider,
+  },
+  {
+    identifier: 'buffer',
+    component: BufferProvider,
   },
   {
     identifier: 'gmb',

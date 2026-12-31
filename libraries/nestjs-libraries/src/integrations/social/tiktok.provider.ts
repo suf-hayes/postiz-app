@@ -24,6 +24,7 @@ import { createReadStream } from 'fs';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { Integration } from '@prisma/client';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
+import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
 
 @Rules(
   [
@@ -1222,6 +1223,53 @@ export class TiktokProvider extends SocialAbstract implements SocialProvider {
       console.error('Error fetching TikTok missing content:', err);
       return [];
     }
+  }
+
+  // For videos another app published to this account (the buffer channel): a
+  // Postiz post on this channel gets the same numbers from postAnalytics.
+  // TikTok leaves out ids that are not this account's.
+  @Tool({
+    description:
+      "Lifetime views, likes, comments and shares of this account's own videos, by TikTok video id",
+    dataSchema: [
+      {
+        key: 'ids',
+        type: 'string',
+        description: 'Up to 20 TikTok video ids, separated by commas',
+      },
+    ],
+  })
+  async videoStats(accessToken: string, data: { ids: string }) {
+    const ids = String(data?.ids || '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter((p) => /^\d+$/.test(p))
+      .slice(0, 20);
+    if (!ids.length) {
+      return [];
+    }
+
+    const { data: result } = await (
+      await this.fetch(
+        'https://open.tiktokapis.com/v2/video/query/?fields=id,like_count,comment_count,share_count,view_count',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ filters: { video_ids: ids } }),
+        }
+      )
+    ).json();
+
+    return (result?.videos || []).map((video: any) => ({
+      id: String(video.id),
+      views: video.view_count,
+      likes: video.like_count,
+      comments: video.comment_count,
+      shares: video.share_count,
+    }));
   }
 
   // Posts published before moderation finished keep their publish_id

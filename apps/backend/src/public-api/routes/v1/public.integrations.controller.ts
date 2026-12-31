@@ -263,7 +263,13 @@ export class PublicIntegrationsController {
     Sentry.metrics.count('public_api-request', 1);
     return {
       fork: 'nullspool',
-      features: ['post-media', 'facebook-page-video', 'youtube-upload-early'],
+      features: [
+        'post-media',
+        'facebook-page-video',
+        'youtube-upload-early',
+        'buffer-channel',
+        'tiktok-video-stats',
+      ],
     };
   }
 

@@ -26,6 +26,7 @@ import { WhopDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings
 import { MeweDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/mewe.dto';
 import { TumblrDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/tumblr.dto';
 import { NullspoolDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/nullspool.dto';
+import { BufferDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/buffer.dto';
 import { ThreadsDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/threads.dto';
 
 export type ProviderExtension<T extends string, M> = { __type: T } & M;
@@ -65,7 +66,8 @@ export type AllProvidersSettings =
   | ProviderExtension<'mewe', MeweDto>
   | ProviderExtension<'tumblr', TumblrDto>
   | ProviderExtension<'whop', WhopDto>
-  | ProviderExtension<'nullspool', NullspoolDto>;
+  | ProviderExtension<'nullspool', NullspoolDto>
+  | ProviderExtension<'buffer', BufferDto>;
 
 type None = NonNullable<unknown>;
 
@@ -107,6 +109,7 @@ export const allProviders = (setEmpty?: any) => {
     { value: MeweDto, name: 'mewe' },
     { value: TumblrDto, name: 'tumblr' },
     { value: NullspoolDto, name: 'nullspool' },
+    { value: BufferDto, name: 'buffer' },
   ].filter((f) => f.value);
 };
 

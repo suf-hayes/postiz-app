@@ -20,6 +20,7 @@ import { BufferDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settin
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
+import { setHeartbeatDetails } from '@gitroom/nestjs-libraries/temporal/temporal.heartbeat';
 import { timer } from '@gitroom/helpers/utils/timer';
 
 type Details = { apiKey: string; handle: string };
@@ -27,6 +28,7 @@ type BufferChannel = {
   id: string;
   name: string;
   displayName: string | null;
+  externalLink: string | null;
   avatar: string;
   service: string;
   isDisconnected: boolean;
@@ -58,8 +60,7 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
 
   override handleErrors(
     body: string,
-    status: number,
-    url?: string
+    status: number
   ):
     | { type: 'refresh-token' | 'bad-body' | 'retry'; value: string }
     | undefined {
@@ -71,16 +72,7 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
     }
 
     if (status >= 500) {
-      // Storing the video twice is harmless, creating the post twice is not:
-      // a failed createPost may still have gone through, so it never retries.
-      // runStreamedUpload, used only for the video, passes no url.
-      return url?.startsWith(API)
-        ? {
-            type: 'bad-body',
-            value:
-              'Buffer had an error, check Buffer before posting again to avoid a duplicate',
-          }
-        : { type: 'retry', value: 'Buffer could not fetch the video' };
+      return { type: 'retry', value: 'Buffer had an error' };
     }
 
     return undefined;
@@ -140,18 +132,20 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
   private async query<T>(
     apiKey: string,
     query: string,
-    variables: object = {}
+    variables: object = {},
+    once = false
   ): Promise<T> {
     const body = JSON.stringify({ query, variables });
+    const options = {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body,
+    };
     const { data, errors } = await (
-      await this.fetch(API, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body,
-      })
+      once ? await this.fetchOnce(options) : await this.fetch(API, options)
     ).json();
 
     if (errors?.length || !data) {
@@ -171,6 +165,33 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
     return data;
   }
 
+  // this.fetch retries a 429 and a 5xx, but a createPost that failed may still
+  // have gone through and must never run twice.
+  private async fetchOnce(options: RequestInit): Promise<Response> {
+    setHeartbeatDetails(`fetch ${API}`);
+    const response = await fetch(API, {
+      ...options,
+      dispatcher: getSsrfSafeDispatcher(),
+    } as any);
+    if (response.ok) {
+      return response;
+    }
+
+    const json = await response.text().catch(() => '{}');
+    const handleError = this.handleErrors(json, response.status);
+    if (handleError?.type === 'refresh-token') {
+      throw new RefreshToken('buffer', json, options.body!, handleError.value);
+    }
+    throw new BadBody(
+      'buffer',
+      json,
+      options.body!,
+      response.status === 429
+        ? 'Buffer rate limit reached, the post was not published'
+        : 'Buffer had an error, check Buffer before posting again to avoid a duplicate'
+    );
+  }
+
   private async tiktokChannels(apiKey: string): Promise<BufferChannel[]> {
     const { account } = await this.query<{
       account: { organizations: { id: string }[] };
@@ -181,7 +202,7 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
       const data = await this.query<{ channels: BufferChannel[] }>(
         apiKey,
         `query Channels($input: ChannelsInput!) {
-          channels(input: $input) { id name displayName avatar service isDisconnected }
+          channels(input: $input) { id name displayName externalLink avatar service isDisconnected }
         }`,
         { input: { organizationId: id } }
       );
@@ -213,7 +234,10 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
     }
 
     const channel = channels.find(
-      (p) => handleOf(p.name) === handleOf(details.handle)
+      (p) =>
+        handleOf(p.name) === handleOf(details.handle) ||
+        handleOf(p.externalLink?.split('/@')[1] || '') ===
+          handleOf(details.handle)
     );
     if (!channel) {
       return channels.length
@@ -234,7 +258,7 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
       id: channel.id,
       name: channel.displayName || channel.name,
       picture: channel.avatar || '',
-      username: handleOf(channel.name),
+      username: handleOf(details.handle),
     };
   }
 
@@ -246,6 +270,7 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
   ): Promise<string> {
     // not this.fetch: a video that is still downloading answers 202
     const asset = await this.runStreamedUpload(async () => {
+      setHeartbeatDetails(`fetch ${UPLOADS}`);
       const response = await fetch(UPLOADS, {
         method: 'POST',
         headers: {
@@ -371,7 +396,8 @@ export class BufferProvider extends SocialAbstract implements SocialProvider {
               tiktok: { isAiGenerated: this.madeWithAi(firstPost.settings) },
             },
           },
-        }
+        },
+        true
       ));
     } catch (err) {
       if (
